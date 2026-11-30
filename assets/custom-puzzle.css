@@ -2429,3 +2429,18 @@ body {
     display: block;
   }
 }
+.forcing-proof {
+  margin-block: .5rem;
+  border-inline-start: 2px solid currentColor;
+  padding-inline-start: .55rem;
+  overflow-wrap: anywhere;
+}
+
+.forcing-proof summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.forcing-proof p {
+  margin-block: .4rem;
+}

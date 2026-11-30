@@ -495,7 +495,7 @@ function SudoHintExtremePuzzle(){
   return {puzzle:transform(seed.puzzle), solution:transform(seed.solution)}
 }
 function qf(y, k){
-  return Kf(y, k)||Yf(y, k)||Gf(y, k)||Zf(y, k)||SudoHintNakedQuad(y, k)||Jf(y, k)||SudoHintHiddenTriple(y, k)||SudoHintHiddenQuad(y, k)||bf(y, k)||ed(y, k)||td(y, k)||SudoHintFinnedXWing(y, k)||nd(y, k)||SudoHintJellyfish(y, k)||SudoHintSkyscraper(y, k)||SudoHintTwoStringKite(y, k)||SudoHintSimpleColoring(y, k)||SudoHintWWing(y, k)||rd(y, k)||SudoHintXYZWing(y, k)||SudoHintXYChain(y, k)||SudoHintUniqueRectangle(y, k)||ld(y, k)||SudoHintNoSupported(y, k)
+  return Kf(y, k)||Yf(y, k)||Gf(y, k)||Zf(y, k)||SudoHintNakedQuad(y, k)||Jf(y, k)||SudoHintHiddenTriple(y, k)||SudoHintHiddenQuad(y, k)||bf(y, k)||ed(y, k)||td(y, k)||SudoHintFinnedXWing(y, k)||nd(y, k)||SudoHintJellyfish(y, k)||SudoHintSkyscraper(y, k)||SudoHintTwoStringKite(y, k)||SudoHintSimpleColoring(y, k)||SudoHintWWing(y, k)||rd(y, k)||SudoHintXYZWing(y, k)||SudoHintXYChain(y, k)||SudoHintUniqueRectangle(y, k)||SudoHintAdvanced(y, k)||SudoHintNoSupported(y, k)
 }
 function Kf(y, k){
   for(let u=0;
@@ -1345,8 +1345,339 @@ function SudoHintNoSupported(y, k){
   }
 
 }
-function ld(y, k){
-  return null
+const advancedDigits = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+const advancedPositions = Array.from({length:81}, (_, index) => [Math.floor(index / 9), index % 9]);
+const advancedUnits = SudoHintUnits().map(unit => ({
+  name:unit.name, cells:unit.cells.map(([row, col]) => row * 9 + col)
+}));
+const advancedPeers = advancedPositions.map(([row, col]) => new Set(Ul(row, col).map(([r, c]) => r * 9 + c)));
+const advancedCellName = index => SudoHintCellName(advancedPositions[index]);
+
+function advancedElimination(technique, explanation, pattern, target, digit) {
+  const [row, col] = advancedPositions[target];
+  const cells = [...new Set(pattern)].filter(i => i !== target).map(i => advancedPositions[i]);
+  return {
+    technique, techniqueLevel:"expert", description:`${technique} removes ${digit} from ${advancedCellName(target)}`,
+    explanation, targetCells:cells, highlightCells:cells, eliminationCells:[{row, col, digit}]
+  };
+}
+
+function SudoHintInferenceChains(candidates) {
+  // Each node represents one digit in one cell. Weak links exclude one another.
+  // A group of exactly two possibilities also supplies a strong link.
+  const nodes = candidates.map((digits, cell) => new Map([...digits].map(digit =>
+    [digit, {cell, digit, strong:new Set(), weak:new Set()}])));
+  function linkGroup(group) {
+    for (const first of group) for (const second of group) {
+      if (first === second) continue;
+      first.weak.add(second);
+      if (group.length === 2) first.strong.add(second);
+    }
+  }
+  const targets = [];
+  for (const digit of advancedDigits) {
+    for (const unit of advancedUnits) linkGroup(unit.cells.map(i => nodes[i].get(digit)).filter(Boolean));
+    for (const cell of nodes) if (cell.has(digit)) targets.push(cell.get(digit));
+  }
+  function search(technique) {
+    for (const target of targets) {
+      const queue = [{node:target, present:true, parent:null}];
+      const seenPresent = new Set([target]), seenAbsent = new Set();
+      for (const step of queue) {
+        const neighbors = step.present ? step.node.weak : step.node.strong;
+        const visited = step.present ? seenAbsent : seenPresent;
+        for (const node of neighbors) {
+          if (visited.has(node)) continue;
+          visited.add(node);
+          const next = {node, present:!step.present, parent:step};
+          if (node !== target) {
+            queue.push(next);
+            continue;
+          }
+          const chain = [];
+          for (let link = next; link; link = link.parent) chain.push(link);
+          chain.reverse();
+          const sequence = chain.map(({node, present}) =>
+            `${advancedCellName(node.cell)} ${present ? "=" : "≠"} ${node.digit}`).join(" → ");
+          const explanation = `Assume ${advancedCellName(target.cell)} is ${target.digit}. Each placement rules out conflicting candidates. When one of only two possibilities is ruled out, the other is forced. The chain ${sequence} contradicts the assumption.`;
+          return advancedElimination(technique, explanation, chain.map(link => link.node.cell), target.cell, target.digit);
+        }
+      }
+    }
+    return null;
+  }
+  const singleDigit = search("X-Chain");
+  if (singleDigit) return singleDigit;
+  for (const cell of nodes) linkGroup([...cell.values()]);
+  return search("Alternating Inference Chain");
+}
+
+function SudoHintALS(candidates) {
+  const sets = [];
+  const seen = new Set();
+  for (const unit of advancedUnits) {
+    const live = unit.cells.filter(i => candidates[i].size);
+    for (let size = 1; size <= Math.min(live.length, 8); size++) {
+      const eligible = live.filter(i => candidates[i].size <= size + 1);
+      for (const cells of SudoHintCombinations(eligible, size)) {
+        const digits = new Set(cells.flatMap(i => [...candidates[i]]));
+        if (digits.size !== size + 1) continue;
+        const key = cells.join(",");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        sets.push({cells, digits});
+      }
+    }
+  }
+  sets.sort((a, b) => a.cells.length - b.cells.length);
+  for (const [index, first] of sets.entries()) {
+    for (let j = index + 1; j < sets.length; j++) {
+      const second = sets[j];
+      if (first.cells.some(i => second.cells.includes(i))) continue;
+      const shared = [...first.digits].filter(d => second.digits.has(d));
+      if (shared.length < 2) continue;
+      for (const restricted of shared) {
+        const left = first.cells.filter(i => candidates[i].has(restricted));
+        const right = second.cells.filter(i => candidates[i].has(restricted));
+        if (!left.every(i => right.every(k => advancedPeers[i].has(k)))) continue;
+        const pattern = [...first.cells, ...second.cells];
+        for (const digit of shared) {
+          if (digit === restricted) continue;
+          const sources = pattern.filter(i => candidates[i].has(digit));
+          const target = candidates.findIndex((s, i) => s.has(digit) && !pattern.includes(i) && sources.every(k => advancedPeers[i].has(k)));
+          if (target < 0) continue;
+          const describe = group => `${group.cells.map(advancedCellName).join(", ")} {${[...group.digits].sort().join(", ")}}`;
+          const explanation = `The groups ${describe(first)} and ${describe(second)} each have one more candidate digit than cells. Every possible ${restricted} in the first group sees every possible ${restricted} in the second. At least one group must therefore use all its other digits, including ${digit}. ${advancedCellName(target)} sees every possible ${digit} in both groups.`;
+          return advancedElimination("ALS-XZ", explanation, pattern, target, digit);
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function SudoHintTemplates(grid, candidates) {
+  for (const digit of advancedDigits) {
+    const possible = advancedPositions.map((_, i) => grid[i] === digit || candidates[i].has(digit));
+    const unsupported = new Set(possible.flatMap((allowed, i) => allowed ? [i] : []));
+    const choices = Array.from({length:9}, (_, r) =>
+      Array.from({length:9}, (_, c) => r * 9 + c).filter(i => possible[i]));
+    const path = [];
+    let templates = 0;
+    function visit(row, columns, boxes) {
+      if (!unsupported.size) return;
+      if (row === 9) {
+        templates++;
+        for (const i of path) unsupported.delete(i);
+        return;
+      }
+      for (const i of choices[row]) {
+        const col = 1 << (i % 9), box = 1 << Da(...advancedPositions[i]);
+        if ((columns & col) || (boxes & box)) continue;
+        path.push(i);
+        visit(row + 1, columns | col, boxes | box);
+        path.pop();
+      }
+    }
+    visit(0, 0, 0);
+    if (templates && unsupported.size) {
+      const target = [...unsupported].find(i => candidates[i].has(digit));
+      if (target === undefined) continue;
+      const explanation = `There are ${templates} ways to place all nine copies of ${digit} in the remaining candidate positions and given cells, using every row, column and box once. None includes ${advancedCellName(target)}, so remove ${digit} there.`;
+      return advancedElimination("Single-Digit Templates", explanation, choices.flat().filter(i => !unsupported.has(i)), target, digit);
+    }
+  }
+  return null;
+}
+
+// A mask holds the live digits of an unsolved cell. A placed cell has mask zero.
+const forcingBit = digit => 1 << digit;
+const forcingDigit = bit => Math.log2(bit);
+function forcingBranch(parent, cell, digit) {
+  const marks = parent.marks.slice(), placed = parent.placed.slice(), steps = [];
+  let move = {cell, digit};
+  while (move) {
+    steps.push(move);
+    const bit = forcingBit(move.digit);
+    placed[move.cell] = bit;
+    marks[move.cell] = 0;
+    for (const peer of advancedPeers[move.cell]) marks[peer] &= ~bit;
+    move = null;
+    for (let index = 0; index < 81; index++) {
+      if (placed[index]) continue;
+      const mask = marks[index];
+      if (!mask) return {steps, contradiction:`${advancedCellName(index)} has no candidates left`};
+      if (!move && !(mask & (mask - 1))) move = {cell:index, digit:forcingDigit(mask), reason:"only candidate"};
+    }
+    for (const unit of advancedUnits) {
+      let present = 0, once = 0, repeated = 0;
+      for (const index of unit.cells) {
+        present |= placed[index];
+        repeated |= once & marks[index];
+        once |= marks[index];
+      }
+      const missing = 0x3fe & ~(present | once);
+      if (missing) return {steps, contradiction:`${unit.name} has no place for ${forcingDigit(missing & -missing)}`};
+      const singles = once & ~(repeated | present);
+      if (!move && singles) {
+        const only = singles & -singles;
+        move = {cell:unit.cells.find(index => marks[index] & only), digit:forcingDigit(only), reason:`only place in ${unit.name}`};
+      }
+    }
+  }
+  return {placed, marks, steps};
+}
+
+function forcingTrace(branch) {
+  return branch.steps.map(({cell, digit, reason}) =>
+    `${advancedCellName(cell)} = ${digit}${reason ? " (" + reason + ")" : ""}`).join(" → ");
+}
+
+// Each returned pair exhausts one cell or all remaining positions for a digit in a unit.
+function* forcingPairs(marks) {
+  for (const [cell, mask] of marks.entries()) {
+    const first = mask & -mask, second = mask ^ first;
+    if (second && !(second & (second - 1))) yield {
+      label:`the two candidates in ${advancedCellName(cell)}`,
+      moves:[[cell, forcingDigit(first)], [cell, forcingDigit(second)]]
+    };
+  }
+  for (const unit of advancedUnits) for (const digit of advancedDigits) {
+    const cells = unit.cells.filter(cell => marks[cell] & forcingBit(digit));
+    if (cells.length === 2) yield {
+      label:`both places for ${digit} in ${unit.name}`,
+      moves:cells.map(cell => [cell, digit])
+    };
+  }
+}
+
+function deeperForcingSplit(marks) {
+  // Prefer two cases, including a digit with only two possible locations in a unit.
+  const pair = forcingPairs(marks).next().value;
+  if (pair) return pair;
+  let smallest = null;
+  for (const [cell, mask] of marks.entries()) {
+    if (!mask) continue;
+    const digits = advancedDigits.filter(d => mask & forcingBit(d));
+    if (!smallest || digits.length < smallest.moves.length) smallest = {
+      label:`all candidates in ${advancedCellName(cell)}`, moves:digits.map(d => [cell, d])
+    };
+  }
+  return smallest;
+}
+
+function SudoHintDeepForcing(open) {
+  // A search limit can abandon a proof. Only a contradiction in *every* case
+  // can justify an elimination. A completion can rule out redundant searches.
+  let remaining = 16000;
+  const witnessed = Array(81).fill(0);
+  function refute(branch, depth) {
+    if (branch.contradiction) return {steps:branch.steps, contradiction:branch.contradiction};
+    if (branch.placed.every(Boolean)) {
+      branch.placed.forEach((bit, cell) => { witnessed[cell] |= bit; });
+      return null;
+    }
+    if (depth === 0) return null;
+    const split = deeperForcingSplit(branch.marks);
+    const cases = [];
+    for (const [cell, digit] of split.moves) {
+      if (remaining <= 0) return null;
+      remaining--;
+      const proof = refute(forcingBranch(branch, cell, digit), depth - 1);
+      if (!proof) return null;
+      cases.push(proof);
+    }
+    return {steps:branch.steps, split:split.label, cases};
+  }
+  for (const depth of [2, 4, 8, 81]) {
+    for (const {target, digit, root} of open) {
+      if (remaining <= 0) return null;
+      if (witnessed[target] & forcingBit(digit)) continue;
+      const proof = refute(root, depth);
+      if (!proof) continue;
+      const name = advancedCellName(target);
+      const explanation = `Assume ${name} is ${digit}. Following forced placements and checking ${proof.split} leads to a contradiction in every branch. Remove ${digit} from ${name}.`;
+      const pattern = [...root.steps, ...proof.cases.map(child => child.steps[0])].map(s => s.cell);
+      return {...advancedElimination("Deep Nested Forcing", explanation, pattern, target, digit), proof};
+    }
+  }
+  return null;
+}
+
+function ForcingProofView({proof}) {
+  const move = proof.steps[0];
+  const [expanded, setExpanded] = xe.useState(false);
+  return g.jsxs("details", {
+    className:"forcing-proof", onToggle:event => setExpanded(event.currentTarget.open),
+    children:[g.jsx("summary", {children:`Assume ${advancedCellName(move.cell)} = ${move.digit}`}),
+      expanded && g.jsxs("div", {children:[
+        proof.steps.length > 1 && g.jsx("p", {children:forcingTrace(proof)}),
+        g.jsx("p", {children:proof.contradiction || `Check ${proof.split}.`}),
+        proof.cases?.map(child => g.jsx(ForcingProofView, {proof:child},
+          `${child.steps[0].cell}-${child.steps[0].digit}`))
+      ]})]
+  });
+}
+
+function SudoHintForcedSingles(grid, candidates) {
+  const board = {
+    placed:grid.map(value => value ? forcingBit(value) : 0),
+    marks:candidates.map(digits => [...digits].reduce((mask, d) => mask | forcingBit(d), 0))
+  };
+  const open = [];
+  let best;
+  for (const [target, digits] of candidates.entries()) for (const digit of digits) {
+    const root = forcingBranch(board, target, digit);
+    if (root.contradiction) {
+      if (!best || root.steps.length < best.root.steps.length) best = {target, digit, root};
+    } else {
+      open.push({target, digit, root});
+    }
+  }
+  if (best) {
+    const {target, digit, root} = best;
+    const proof = `Assume ${forcingTrace(root)}. Then ${root.contradiction}, so remove ${digit} from ${advancedCellName(target)}.`;
+    return advancedElimination("Forcing Singles", proof, root.steps.map(s => s.cell), target, digit);
+  }
+
+  for (const {target, digit, root} of open) {
+    const cache = new Map();
+    for (const pair of forcingPairs(root.marks)) {
+      const proofs = [];
+      for (const [cell, value] of pair.moves) {
+        const key = cell * 10 + value;
+        if (!cache.has(key)) cache.set(key, forcingBranch(root, cell, value));
+        const branch = cache.get(key);
+        if (!branch.contradiction) break;
+        proofs.push(branch);
+      }
+      if (proofs.length !== 2) continue;
+      const explanation = [`Assume ${forcingTrace(root)}. Now consider ${pair.label}.`,
+        ...proofs.map((branch, i) => `Case ${i + 1}. ${forcingTrace(branch)}. Then ${branch.contradiction}.`),
+        `Both cases fail, so remove ${digit} from ${advancedCellName(target)}.`].join("\n\n");
+      const cells = [root, ...proofs].flatMap(branch => branch.steps.map(s => s.cell));
+      return advancedElimination("Nested Forcing", explanation, cells, target, digit);
+    }
+  }
+  return SudoHintDeepForcing(open);
+}
+
+function SudoHintAdvanced(grid, marks) {
+  const values = grid.flat(), candidates = marks.flat();
+  if (values.every(value => value !== null) || values.some((value, i) => value === null && !candidates[i].size)) return null;
+  // An existing contradiction cannot serve as evidence against a new assumption.
+  for (const unit of advancedUnits) {
+    const missing = advancedDigits.find(digit =>
+      !unit.cells.some(i => values[i] === digit || candidates[i].has(digit)));
+    if (missing) return {
+      technique:"No Supported Step", techniqueLevel:"expert", unsupported:true,
+      description:`${unit.name} has no place for ${missing}`,
+      explanation:`Check the entries and eliminations in ${unit.name}. Every possible position for ${missing} has been ruled out.`,
+      targetCells:unit.cells.map(i => advancedPositions[i]), highlightCells:[], eliminationCells:[]
+    };
+  }
+  return SudoHintInferenceChains(candidates) || SudoHintALS(candidates) ||
+    SudoHintTemplates(values, candidates) || SudoHintForcedSingles(values, candidates);
 }
 function id(y, k){
   let u=null, w=1/0;
@@ -1933,8 +2264,8 @@ function ad(){
             })]
           }), g.jsxs("div", {
             className:"hint-body", children:[g.jsx("p", {
-              className:"hint-explanation", children:C.explanation
-            }), C.value!==void 0&&g.jsxs("div", {
+              className:"hint-explanation", style:C.technique==="Nested Forcing"?{whiteSpace:"pre-line"}:undefined, children:C.explanation
+            }), C.proof && g.jsx(ForcingProofView, {proof:C.proof}, C.description), C.value!==void 0&&g.jsxs("div", {
               className:"hint-action", children:[g.jsx("span", {
                 children:"Place "
               }), g.jsx("span", {
@@ -2070,6 +2401,20 @@ function ad(){
               name:"XY-Chain", level:"expert", desc:"Linked bi-value cells force an elimination"
             }, {
               name:"Unique Rectangle", level:"expert", desc:"Uniqueness pattern avoids deadly rectangles"
+            }, {
+              name:"X-Chain", level:"expert", desc:"Alternating links on one digit prove an elimination"
+            }, {
+              name:"Alternating Inference Chain", level:"expert", desc:"Switch digits through linked candidates"
+            }, {
+              name:"ALS-XZ", level:"expert", desc:"Two almost locked sets force a shared digit"
+            }, {
+              name:"Single-Digit Templates", level:"expert", desc:"Check all legal placements of one digit"
+            }, {
+              name:"Forcing Singles", level:"expert", desc:"Follow forced placements to a contradiction"
+            }, {
+              name:"Nested Forcing", level:"expert", desc:"Both cases after an assumption lead to contradictions"
+            }, {
+              name:"Deep Nested Forcing", level:"expert", desc:"Follow successive case splits to rule out a candidate"
             }].map($=>g.jsxs("div", {
               className:`ref-item ${C?.technique===$.name?"active-ref":""}`, children:[g.jsxs("div", {
                 className:"ref-item-header", children:[g.jsx("span", {

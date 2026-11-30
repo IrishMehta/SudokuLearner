@@ -132,6 +132,31 @@ test('Apply & Next can render an entire generated puzzle without crashing', () =
   }
 });
 
+test('an X-Chain resumes a stalled imported puzzle and Apply & Next completes it', () => {
+  const imported = parse('000000508200090000000000609300809000000105000070000090715000000900040070648000000');
+  const expected = parse('497316528286594317153287649364879251829135764571462893715923486932648175648751932');
+  const store = storage(), page = mount(store);
+  page.load(imported);
+  for (let i = 0; i < 5; i++) page.applyNext();
+  assert.deepEqual(page.saved().grid, imported, 'the first five hints only remove candidates');
+  assert.ok(page.saved().candidates[2][0].includes(5));
+  page.unmount();
+
+  const refreshed = mount(store);
+  refreshed.click('hint-btn');
+  assert.equal(refreshed.nodes().find(n => n.className === 'hint-technique')?.children, 'X-Chain');
+  refreshed.applyNext();
+  assert.equal(refreshed.saved().candidates[2][0].includes(5), false, 'the chain removes 5 from R3C1');
+  let applied = 0;
+  while (refreshed.nodes().some(n => n.className === 'apply-next-btn')) {
+    assert.ok(applied++ < 200, 'each hint must make progress');
+    refreshed.applyNext();
+  }
+  assert.equal(refreshed.saved().status, 'complete');
+  assert.deepEqual(refreshed.saved().grid, expected);
+  refreshed.unmount();
+});
+
 test('candidate eliminations and manual removal marks survive refresh', () => {
   const store = storage(), first = mount(store);
   first.load(puzzle);
